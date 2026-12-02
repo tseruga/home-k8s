@@ -1,0 +1,92 @@
+# Default-deny ingress for the home namespace, so a compromised pod elsewhere in
+# the cluster (e.g. an internet-facing app) can't talk to Mosquitto or the
+# Zigbee/Z-Wave controllers.
+#
+# Home Assistant and matter-server use hostNetwork, so NetworkPolicy doesn't
+# apply to them and their traffic arrives from the node itself:
+#   192.168.68.200 - node LAN IP
+#   10.1.239.64    - node's Calico VXLAN tunnel IP (host -> pod traffic, probes,
+#                    and LoadBalancer traffic SNAT'd by kube-proxy)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: home
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# MQTT: only zigbee2mqtt, zwave-js-ui and the node (Home Assistant).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mosquitto
+  namespace: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mosquitto
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zigbee2mqtt
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zwave-js-ui
+        - ipBlock:
+            cidr: 192.168.68.200/32
+        - ipBlock:
+            cidr: 10.1.239.64/32
+      ports:
+        - protocol: TCP
+          port: 1883
+---
+# Web UIs (and the Z-Wave JS websocket Home Assistant uses) from the LAN only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lan-to-zigbee2mqtt
+  namespace: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zigbee2mqtt
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.68.0/22
+        - ipBlock:
+            cidr: 10.1.239.64/32
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-lan-to-zwave-js-ui
+  namespace: home
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: zwave-js-ui
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.68.0/22
+        - ipBlock:
+            cidr: 10.1.239.64/32
+      ports:
+        - protocol: TCP
+          port: 8091
+        - protocol: TCP
+          port: 3000
