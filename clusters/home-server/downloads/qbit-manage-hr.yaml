@@ -1,0 +1,144 @@
+# qbit_manage: tags qBittorrent torrents by tracker every 10 minutes.
+#
+# Deliberately TAG-ONLY. Everything that removes, moves or re-limits torrents
+# is off (rem_unregistered, rem_orphaned, share_limits, cat_update, recheck):
+# seed limits come from Prowlarr per indexer, and Radarr/Sonarr remove
+# finished torrents. Enable more commands here only on purpose.
+#
+# Tags applied:
+#   CZTeam / SkTorrent  - per private/semi-private tracker (add new trackers below)
+#   public              - every other tracker
+#   private             - any torrent flagged private
+#   issue               - torrents whose tracker is erroring
+#   stalledDL           - stalled downloads
+#
+# It reaches qBittorrent through the cluster-only auth bypass (10.1.0.0/16),
+# so no credentials are stored. The config below is copied into a writable
+# emptyDir at startup, so the git copy always wins on restart.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2beta1
+kind: HelmRelease
+metadata:
+  name: qbit-manage
+  namespace: downloads
+spec:
+  chart:
+    spec:
+      chart: app-template
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+      version: 3.7.3
+  interval: 5m
+  values:
+    defaultPodOptions:
+      nodeSelector:
+        kubernetes.io/hostname: home-server
+    controllers:
+      qbit-manage:
+        strategy: Recreate
+        initContainers:
+          copy-config:
+            image:
+              repository: ghcr.io/stuffanthings/qbit_manage
+              tag: v5.0.0
+            command: ["sh", "-c", "cp /defaults/config.yml /config/config.yml"]
+            securityContext:
+              runAsUser: 568
+              runAsGroup: 568
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+        containers:
+          app:
+            image:
+              repository: ghcr.io/stuffanthings/qbit_manage
+              tag: v5.0.0
+            env:
+              TZ: America/Chicago
+              QBT_CONFIG_DIR: /config
+              QBT_SCHEDULE: "10"
+              QBT_LOG_LEVEL: INFO
+              # The entrypoint starts as root and drops to this user via su-exec.
+              PUID: "568"
+              PGID: "568"
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["pgrep", "-f", "qbit_manage.py"]
+                  initialDelaySeconds: 30
+                  periodSeconds: 60
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["pgrep", "-f", "qbit_manage.py"]
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+              startup:
+                enabled: false
+    configMaps:
+      config:
+        data:
+          config.yml: |
+            commands:
+              dry_run: false
+              recheck: false
+              cat_update: false
+              tag_update: true
+              rem_unregistered: false
+              tag_tracker_error: true
+              rem_orphaned: false
+              tag_nohardlinks: false
+              share_limits: false
+              skip_qb_version_check: false
+              skip_cleanup: true
+
+            qbt:
+              host: "http://qbittorrent.downloads.svc.cluster.local:8080"
+              user: ""
+              pass: ""
+
+            settings:
+              force_auto_tmm: false
+              tracker_error_tag: issue
+              private_tag: private
+              tag_stalled_torrents: true
+
+            tracker:
+              # <keyword in the tracker announce URL>: tag
+              czteam:
+                tag: CZTeam
+              sktorrent:
+                tag: SkTorrent
+              other:
+                tag: public
+
+            recyclebin:
+              enabled: false
+    persistence:
+      config:
+        type: emptyDir
+        advancedMounts:
+          qbit-manage:
+            copy-config:
+              - path: /config
+            app:
+              - path: /config
+      config-file:
+        type: configMap
+        identifier: config
+        advancedMounts:
+          qbit-manage:
+            copy-config:
+              - path: /defaults/config.yml
+                subPath: config.yml
+                readOnly: true
