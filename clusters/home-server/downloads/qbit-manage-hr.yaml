@@ -122,6 +122,12 @@ spec:
               other:
                 tag: public
 
+            # Required by qbit_manage even when unused. With rem_orphaned,
+            # tag_nohardlinks and the recycle bin off it is only stored as
+            # text and never accessed (the downloads volume isn't mounted).
+            directory:
+              root_dir: "/Data/Downloads/"
+
             recyclebin:
               enabled: false
     persistence:
