@@ -1,0 +1,43 @@
+# Same NAS directory as nas-downloads-pv (used by Radarr/Sonarr in `media`),
+# exposed to qBittorrent in the `downloads` namespace. A PV binds to one PVC,
+# so each namespace needs its own.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: qbittorrent-downloads-pv
+spec:
+  capacity:
+    storage: 1000Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: manual
+  claimRef:
+    namespace: downloads
+    name: qbittorrent-downloads-pvc
+  local:
+    path: /mnt/nas/Data/Downloads
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - home-server
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qbittorrent-downloads-pvc
+  namespace: downloads
+spec:
+  storageClassName: manual
+  volumeName: qbittorrent-downloads-pv
+  accessModes:
+    - ReadWriteMany
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 1000Gi

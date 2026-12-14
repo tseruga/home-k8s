@@ -1,42 +1,169 @@
-# ---
-# apiVersion: helm.toolkit.fluxcd.io/v2beta1
-# kind: HelmRelease
-# metadata:
-#   name: qbittorrent
-#   namespace: downloads
-# spec:
-#   chart:
-#     spec:
-#       chart: qbittorrent
-#       reconcileStrategy: ChartVersion
-#       sourceRef:
-#         kind: HelmRepository
-#         name: k8s-at-home
-#       version: 13.4.2
-#   interval: 1m0s
-#   values:
-#     hostname: qbittorrent
-#     securityContext:
-#       runAsGroup: 0
-#       runAsUser: 0
-#     ingress:
-#       main:
-#         enabled: true
-#         ports:
-#           http:
-#             port: 8080
-#     service:
-#       main:
-#         type: LoadBalancer
-#         loadBalancerIP: 192.168.68.220
-#         externalTrafficPolicy: Local
-#     persistence:
-#       config:
-#         enabled: true
-#         type: pvc
-#         accessMode: ReadWriteOnce
-#         size: 1Gi
-#       shared:
-#         enabled: true
-#         type: emptyDir
-#         mountPath: /shared
+# qBittorrent behind a Mullvad WireGuard tunnel.
+#
+# gluetun runs as a sidecar in the same pod, so both containers share one
+# network namespace: every packet qBittorrent sends leaves through gluetun's
+# wg0 tunnel, and gluetun's firewall drops anything else (kill switch). If the
+# tunnel is down, qBittorrent simply has no internet.
+#
+# Exceptions (FIREWALL_OUTBOUND_SUBNETS) are cluster/LAN only, so replies to the
+# WebUI, kubelet probes and Radarr/Sonarr still work:
+#   10.1.0.0/16      Calico pod network (incl. node tunnel IP 10.1.239.64)
+#   10.152.183.0/24  Service network
+#   192.168.68.0/22  LAN (WebUI clients)
+#
+# Requires the `gluetun-mullvad` Secret (not committed; template in
+# infra/secrets/) and the qbittorrent-downloads PV/PVC in infra/.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2beta1
+kind: HelmRelease
+metadata:
+  name: qbittorrent
+  namespace: downloads
+spec:
+  chart:
+    spec:
+      chart: app-template
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+      version: 3.7.3
+  interval: 5m
+  values:
+    defaultPodOptions:
+      nodeSelector:
+        kubernetes.io/hostname: home-server
+      # Resolve through gluetun's DNS (inside the tunnel) instead of CoreDNS,
+      # so tracker lookups don't leak to the ISP's resolver.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+          - 127.0.0.1
+    controllers:
+      qbittorrent:
+        strategy: Recreate
+        containers:
+          gluetun:
+            image:
+              repository: ghcr.io/qdm12/gluetun
+              tag: v3.41.3
+            env:
+              TZ: America/Chicago
+              VPN_SERVICE_PROVIDER: mullvad
+              VPN_TYPE: wireguard
+              SERVER_CITIES: Chicago IL
+              FIREWALL_INPUT_PORTS: "8080"
+              FIREWALL_OUTBOUND_SUBNETS: 10.1.0.0/16,10.152.183.0/24,192.168.68.0/22
+              HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
+            envFrom:
+              - secretRef:
+                  name: gluetun-mullvad
+            securityContext:
+              capabilities:
+                add:
+                  - NET_ADMIN
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["/gluetun-entrypoint", "healthcheck"]
+                  initialDelaySeconds: 30
+                  periodSeconds: 30
+                  timeoutSeconds: 10
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["/gluetun-entrypoint", "healthcheck"]
+                  periodSeconds: 15
+                  timeoutSeconds: 10
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["/gluetun-entrypoint", "healthcheck"]
+                  periodSeconds: 5
+                  timeoutSeconds: 10
+                  failureThreshold: 60
+          app:
+            image:
+              repository: ghcr.io/home-operations/qbittorrent
+              tag: 5.3.1
+            env:
+              TZ: America/Chicago
+              QBT_WEBUI_PORT: "8080"
+            securityContext:
+              runAsUser: 568
+              runAsGroup: 568
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: 8080
+                  initialDelaySeconds: 30
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: 8080
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+    service:
+      app:
+        controller: qbittorrent
+        type: LoadBalancer
+        loadBalancerIP: 192.168.68.220
+        externalTrafficPolicy: Local
+        ports:
+          http:
+            port: 8080
+    persistence:
+      config:
+        type: persistentVolumeClaim
+        storageClass: microk8s-hostpath
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        retain: true
+        advancedMounts:
+          qbittorrent:
+            app:
+              - path: /config
+      # Same container path as the old Docker container (/Data/Downloads), so
+      # Radarr/Sonarr's remote path mapping (/Data/Downloads/ -> /downloads/)
+      # keeps working; only its host changes.
+      downloads:
+        type: persistentVolumeClaim
+        existingClaim: qbittorrent-downloads-pvc
+        advancedMounts:
+          qbittorrent:
+            app:
+              - path: /Data/Downloads
