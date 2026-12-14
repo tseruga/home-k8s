@@ -1,4 +1,4 @@
-# qBittorrent behind a Mullvad WireGuard tunnel.
+# qBittorrent behind an AirVPN WireGuard tunnel, with a forwarded port.
 #
 # gluetun runs as a sidecar in the same pod, so both containers share one
 # network namespace: every packet qBittorrent sends leaves through gluetun's
@@ -11,7 +11,12 @@
 #   10.152.183.0/24  Service network
 #   192.168.68.0/22  LAN (WebUI clients)
 #
-# Requires the `gluetun-mullvad` Secret (not committed; template in
+# Incoming peer connections: AirVPN forwards one static port (reserved in the
+# AirVPN client area) to the tunnel. The same number, from the secret's
+# FORWARDED_PORT key, opens gluetun's firewall on the tunnel interface and
+# sets qBittorrent's listening port, so the two always match.
+#
+# Requires the `gluetun-airvpn` Secret (not committed; template in
 # infra/secrets/) and the qbittorrent-downloads PV/PVC in infra/.
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2beta1
@@ -49,15 +54,20 @@ spec:
               tag: v3.41.3
             env:
               TZ: America/Chicago
-              VPN_SERVICE_PROVIDER: mullvad
+              VPN_SERVICE_PROVIDER: airvpn
               VPN_TYPE: wireguard
-              SERVER_CITIES: Chicago IL
+              SERVER_CITIES: Chicago Illinois
               FIREWALL_INPUT_PORTS: "8080"
+              FIREWALL_VPN_INPUT_PORTS:
+                valueFrom:
+                  secretKeyRef:
+                    name: gluetun-airvpn
+                    key: FORWARDED_PORT
               FIREWALL_OUTBOUND_SUBNETS: 10.1.0.0/16,10.152.183.0/24,192.168.68.0/22
               HTTP_CONTROL_SERVER_ADDRESS: 127.0.0.1:8000
             envFrom:
               - secretRef:
-                  name: gluetun-mullvad
+                  name: gluetun-airvpn
             securityContext:
               capabilities:
                 add:
@@ -98,6 +108,11 @@ spec:
             env:
               TZ: America/Chicago
               QBT_WEBUI_PORT: "8080"
+              QBT_TORRENTING_PORT:
+                valueFrom:
+                  secretKeyRef:
+                    name: gluetun-airvpn
+                    key: FORWARDED_PORT
             securityContext:
               runAsUser: 568
               runAsGroup: 568
