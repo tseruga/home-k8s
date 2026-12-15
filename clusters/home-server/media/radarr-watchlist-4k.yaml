@@ -1,0 +1,111 @@
+# radarr-watchlist-4k: anything on Tyler's Plex watchlist is kept in 4K.
+#
+# Radarr's "Plex Watchlist" import list already adds missing watchlist movies
+# (with the 4K profile). This job covers movies that were already in the
+# library on another profile: every 6 hours it asks Radarr which movies are on
+# the Plex Watchlist list, moves any of them that aren't on the 4K profile to
+# it, and searches them so the upgrade starts right away. The profile's cutoff
+# stops upgrades at WEB 2160p.
+#
+# It reads the watchlist through Radarr (which already holds the Plex login),
+# so no Plex token is needed. It never downgrades: movies removed from the
+# watchlist keep the 4K profile. Movies only.
+#
+# Requires the `radarr-api` Secret (not committed; template in infra/secrets/).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: radarr-watchlist-4k
+  namespace: media
+data:
+  watchlist_4k.py: |
+    import json, os, sys, urllib.request
+
+    RADARR = os.environ.get("RADARR_URL", "http://radarr.media.svc.cluster.local:7878").rstrip("/") + "/api/v3"
+    KEY = os.environ["RADARR_API_KEY"]
+    LIST_NAME = os.environ.get("WATCHLIST_LIST_NAME", "Plex Watchlist")
+    PROFILE_NAME = os.environ.get("TARGET_PROFILE", "Requested 4k-SDTV")
+    DRY_RUN = os.environ.get("DRY_RUN", "") not in ("", "0", "false")
+
+    def call(method, path, body=None, timeout=60):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(RADARR + path, data=data, method=method,
+                                     headers={"X-Api-Key": KEY, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
+
+    lists = [l for l in call("GET", "/importlist") if l["name"] == LIST_NAME]
+    if not lists:
+        sys.exit(f"import list not found: {LIST_NAME}")
+    list_id = lists[0]["id"]
+    profiles = [p for p in call("GET", "/qualityprofile") if p["name"] == PROFILE_NAME]
+    if not profiles:
+        sys.exit(f"quality profile not found: {PROFILE_NAME}")
+    target = profiles[0]["id"]
+
+    # Fetches every enabled import list; can take a while.
+    items = call("GET", "/importlist/movie?includeRecommendations=false"
+                        "&includeTrending=false&includePopular=false", timeout=300)
+    watchlist = {m["tmdbId"] for m in items if list_id in (m.get("lists") or [])}
+    print(f"watchlist movies (via Radarr '{LIST_NAME}'): {len(watchlist)}")
+
+    movies = [m for m in call("GET", "/movie") if m["tmdbId"] in watchlist]
+    todo = [m for m in movies if m["qualityProfileId"] != target]
+    print(f"in library: {len(movies)}; already on '{PROFILE_NAME}': {len(movies) - len(todo)}; to switch: {len(todo)}")
+    for m in todo:
+        print(f"  {m['title']} ({m['year']})")
+    if not todo:
+        sys.exit(0)
+    if DRY_RUN:
+        print("DRY_RUN: no changes made")
+        sys.exit(0)
+
+    ids = [m["id"] for m in todo]
+    call("PUT", "/movie/editor", {"movieIds": ids, "qualityProfileId": target})
+    cmd = call("POST", "/command", {"name": "MoviesSearch", "movieIds": ids})
+    print(f"switched {len(ids)} to '{PROFILE_NAME}' and started search (command {cmd.get('id')})")
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: radarr-watchlist-4k
+  namespace: media
+spec:
+  schedule: "15 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: home-server
+          securityContext:
+            runAsUser: 568
+            runAsGroup: 568
+            runAsNonRoot: true
+          containers:
+            - name: watchlist-4k
+              image: python:3.13-alpine
+              command: ["python3", "-I", "/scripts/watchlist_4k.py"]
+              envFrom:
+                - secretRef:
+                    name: radarr-api
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+          volumes:
+            - name: script
+              configMap:
+                name: radarr-watchlist-4k
