@@ -1,0 +1,104 @@
+# Maintainerr: rule-based cleanup of the Plex library. Rules put matching
+# movies/shows into a "Leaving Soon" Plex collection and, after a grace period,
+# delete them through Radarr/Sonarr and clear their Overseerr requests.
+#
+# Rules, connections (Plex, Radarr, Sonarr, Overseerr, Tautulli) and API keys
+# are all set in its web UI at http://192.168.68.213:6246 and kept in SQLite
+# under /opt/data, not in git. It never touches files directly: deletes go
+# through Radarr/Sonarr, so no media volume is mounted.
+#
+# LAN-only: no ingress, since it can delete media.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2beta1
+kind: HelmRelease
+metadata:
+  name: maintainerr
+  namespace: media
+spec:
+  chart:
+    spec:
+      chart: app-template
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+      version: 3.7.3
+  interval: 5m
+  values:
+    defaultPodOptions:
+      nodeSelector:
+        kubernetes.io/hostname: home-server
+      # The image runs as the `node` user (1000); fsGroup makes the
+      # hostpath PVC writable for it.
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+    controllers:
+      maintainerr:
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/maintainerr/maintainerr
+              tag: 3.34.0
+            env:
+              TZ: America/Chicago
+              UI_PORT: "6246"
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 6246
+                  initialDelaySeconds: 30
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  # Same endpoint as the image's own HEALTHCHECK; it also
+                  # pings the database.
+                  httpGet:
+                    path: /api/health/ready
+                    port: 6246
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/health/ready
+                    port: 6246
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+    service:
+      app:
+        controller: maintainerr
+        type: LoadBalancer
+        loadBalancerIP: 192.168.68.213
+        externalTrafficPolicy: Local
+        ports:
+          http:
+            port: 6246
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: microk8s-hostpath
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        retain: true
+        globalMounts:
+          - path: /opt/data
