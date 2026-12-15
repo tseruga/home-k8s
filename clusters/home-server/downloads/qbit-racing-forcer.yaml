@@ -1,0 +1,122 @@
+# qbit-racing-forcer: racing torrents never wait in qBittorrent's queue.
+#
+# qBittorrent's queue limits (max active downloads/torrents) are global, with
+# no per-category or per-tag slots, so an autobrr grab can sit as queuedDL
+# behind Radarr/Sonarr downloads and lose the race. Every few seconds this
+# watcher force-starts anything in the `racing` category (CZTeam,
+# DigitalCore, ... via autobrr) that isn't forced yet. Forced torrents bypass
+# the queue and don't take a slot, so the arrs keep their normal slots.
+#
+# Torrents that were stopped on purpose (stopped/paused, e.g. by share limits
+# or by hand) are left alone. Cleanuparr still removes racing torrents at
+# ratio 5 (after 72 h) or 30 days.
+#
+# Reaches qBittorrent through the cluster-only auth bypass, like qbit-manage,
+# so no credentials are stored. Liveness: the loop touches /tmp/heartbeat.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: qbit-racing-forcer
+  namespace: downloads
+data:
+  forcer.py: |
+    import json, os, pathlib, time, urllib.parse, urllib.request
+
+    QBT = os.environ.get("QBT_URL", "http://qbittorrent.downloads.svc.cluster.local:8080").rstrip("/") + "/api/v2"
+    CATEGORY = os.environ.get("CATEGORY", "racing")
+    POLL = float(os.environ.get("POLL_SECONDS", "5"))
+    HEARTBEAT = pathlib.Path("/tmp/heartbeat")
+    # Deliberately stopped/paused or broken torrents are not forced.
+    SKIP_STATES = {"stoppedDL", "stoppedUP", "pausedDL", "pausedUP", "error", "missingFiles", "moving"}
+
+    def get_json(path, params):
+        url = f"{QBT}{path}?{urllib.parse.urlencode(params)}"
+        with urllib.request.urlopen(url, timeout=15) as r:
+            return json.loads(r.read())
+
+    def post(path, data):
+        req = urllib.request.Request(QBT + path, data=urllib.parse.urlencode(data).encode())
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read()
+
+    print(f"forcing category '{CATEGORY}' every {POLL}s via {QBT}", flush=True)
+    while True:
+        try:
+            torrents = get_json("/torrents/info", {"category": CATEGORY})
+            todo = [t for t in torrents if not t.get("force_start") and t.get("state") not in SKIP_STATES]
+            if todo:
+                post("/torrents/setForceStart", {"hashes": "|".join(t["hash"] for t in todo), "value": "true"})
+                for t in todo:
+                    print(f"force-started ({t['state']}): {t['name']}", flush=True)
+            HEARTBEAT.touch()
+        except Exception as e:  # keep running; liveness fails if this persists
+            print(f"error talking to qBittorrent: {e}", flush=True)
+        time.sleep(POLL)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qbit-racing-forcer
+  namespace: downloads
+  labels:
+    app.kubernetes.io/name: qbit-racing-forcer
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: qbit-racing-forcer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: qbit-racing-forcer
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: home-server
+      securityContext:
+        runAsUser: 568
+        runAsGroup: 568
+        runAsNonRoot: true
+      containers:
+        - name: forcer
+          image: python:3.13-alpine
+          command: ["python3", "-I", "-u", "/scripts/forcer.py"]
+          env:
+            - name: POLL_SECONDS
+              value: "5"
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # Healthy while the loop keeps completing (heartbeat < 60 s old).
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/heartbeat) )) -lt 60"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/heartbeat"]
+            periodSeconds: 15
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: qbit-racing-forcer
+        - name: tmp
+          emptyDir: {}
