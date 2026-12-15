@@ -39,7 +39,7 @@ Deployed as a static site (SvelteKit adapter-static) served by nginx. No backend
 
 | Namespace | Key Services |
 |-----------|-------------|
-| `media` | Plex (192.168.68.210), Radarr, Sonarr, Jellyfin, Jackett, Deluge, Bazarr, Overseerr, Grocy, Mealie, Tautulli, ErsatzTV (192.168.68.223), plex-meta-manager, plex-movie-randomizer |
+| `media` | Plex (192.168.68.210), Radarr, Sonarr, Jellyfin, Jackett, Deluge, Bazarr, Overseerr, Grocy, Mealie, Tautulli, Maintainerr (192.168.68.213:6246, rule-based library cleanup), ErsatzTV (192.168.68.223), plex-meta-manager, plex-movie-randomizer |
 | `home` | Home Assistant (hostNetwork, 192.168.68.200:8123), Zigbee2MQTT (192.168.68.226), Z-Wave JS UI (192.168.68.227), Mosquitto, Matter Server (hostNetwork, localhost:5580) |
 | `downloads` | qBittorrent (192.168.68.220:8080) behind a gluetun sidecar → AirVPN WireGuard (forwarded port), qbit-manage (tag-only, tags torrents by tracker), Cleanuparr (192.168.68.224:11011, removes/blocklists stuck downloads) |
 | `networking` | ingress-nginx, cert-manager (Let's Encrypt), CNPG |

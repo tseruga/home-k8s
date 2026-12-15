@@ -17,3 +17,13 @@ spec:
   type: oci
   interval: 5m
   url: oci://oci.trueforge.org/truecharts/
+---
+# bjw-s app-template, for apps without a maintained chart of their own.
+apiVersion: source.toolkit.fluxcd.io/v1beta2
+kind: HelmRepository
+metadata:
+  name: bjw-s
+  namespace: media
+spec:
+  interval: 1h
+  url: https://bjw-s-labs.github.io/helm-charts/
