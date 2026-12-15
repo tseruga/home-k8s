@@ -1,6 +1,6 @@
 # Default-deny ingress for the downloads namespace. The qBittorrent WebUI/API is
 # reachable only from the LAN, Radarr/Sonarr in `media`, qbit-manage,
-# cleanuparr, autobrr, and the node itself
+# cleanuparr, autobrr, qbit-racing-forcer, and the node itself
 # (kubelet probes and LoadBalancer traffic arrive from the Calico tunnel IP).
 # gluetun's own firewall additionally only admits port 8080.
 ---
@@ -39,7 +39,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [qbit-manage, cleanuparr, autobrr]
+                values: [qbit-manage, cleanuparr, autobrr, qbit-racing-forcer]
         - ipBlock:
             cidr: 192.168.68.0/22
         - ipBlock:
