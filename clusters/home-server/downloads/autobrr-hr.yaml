@@ -1,0 +1,110 @@
+# autobrr: watches CZTeam's IRC announce channel and grabs new FREELEECH
+# uploads into qBittorrent the moment they are posted, to build ratio.
+#
+# Racing torrents go to their own qBittorrent category `racing`
+# (save path /Data/Downloads/racing). Radarr/Sonarr never see that category,
+# so nothing is imported to the library. Cleanuparr's seeding cleanup deletes
+# `racing` torrents (and their files) after ratio 5 or 30 days, never before
+# CZTeam's 72 h minimum.
+#
+# Filters, the CZTeam passkey and the IRC nick are set in the web UI at
+# http://192.168.68.214:7474 and stored in SQLite under /config, not in git.
+# It reaches qBittorrent through the cluster-only auth bypass (10.1.0.0/16),
+# so no qBittorrent credentials are stored.
+#
+# Note: autobrr itself is NOT behind the VPN. IRC and the .torrent file
+# download from czteam.me use the home connection; the torrent traffic itself
+# goes through qBittorrent's gluetun tunnel as before.
+---
+apiVersion: helm.toolkit.fluxcd.io/v2beta1
+kind: HelmRelease
+metadata:
+  name: autobrr
+  namespace: downloads
+spec:
+  chart:
+    spec:
+      chart: app-template
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+      version: 3.7.3
+  interval: 5m
+  values:
+    defaultPodOptions:
+      nodeSelector:
+        kubernetes.io/hostname: home-server
+      securityContext:
+        runAsUser: 568
+        runAsGroup: 568
+        fsGroup: 568
+        fsGroupChangePolicy: OnRootMismatch
+    controllers:
+      autobrr:
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/autobrr/autobrr
+              tag: v1.92.0
+            env:
+              TZ: America/Chicago
+              AUTOBRR__HOST: 0.0.0.0
+              AUTOBRR__PORT: "7474"
+              AUTOBRR__CHECK_FOR_UPDATES: "false"
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/healthz/liveness
+                    port: 7474
+                  initialDelaySeconds: 30
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/healthz/readiness
+                    port: 7474
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/healthz/liveness
+                    port: 7474
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+    service:
+      app:
+        controller: autobrr
+        type: LoadBalancer
+        loadBalancerIP: 192.168.68.214
+        externalTrafficPolicy: Local
+        ports:
+          http:
+            port: 7474
+    persistence:
+      config:
+        type: persistentVolumeClaim
+        storageClass: microk8s-hostpath
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        retain: true
+        globalMounts:
+          - path: /config
