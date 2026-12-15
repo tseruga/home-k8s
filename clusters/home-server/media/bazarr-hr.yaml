@@ -29,6 +29,14 @@ spec:
         type: pvc
         accessMode: ReadWriteOnce
         size: 1Gi
+      # Whole NAS share at /data, so Bazarr sees the same paths as
+      # Radarr/Sonarr (/data/Movies, /data/TV). /nas-* stay until every
+      # library path has moved to /data.
+      data:
+        enabled: true
+        type: pvc
+        existingClaim: nas-data-pvc
+        mountPath: /data
       nas-movies:
         enabled: true
         type: pvc

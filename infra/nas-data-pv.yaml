@@ -1,0 +1,45 @@
+# The whole NAS share (Data/Downloads, Data/Movies, Data/TV) as ONE volume.
+# Radarr/Sonarr must see downloads and the library on the same mount, or
+# hard links fail with "Cross-device link" and every import becomes a copy.
+# NOT managed by Flux: apply by hand with
+#   kubectl apply -f infra/nas-data-pv.yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nas-data-pv
+spec:
+  capacity:
+    storage: 1000Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: manual
+  claimRef:
+    namespace: media
+    name: nas-data-pvc
+  local:
+    path: /mnt/nas/Data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - home-server
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nas-data-pvc
+  namespace: media
+spec:
+  storageClassName: manual
+  volumeName: nas-data-pv
+  accessModes:
+    - ReadWriteMany
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 1000Gi
