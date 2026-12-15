@@ -1,0 +1,163 @@
+# maintainerr-trickle: lets the M1 backlog into "Leaving Soon" a few movies a
+# day instead of all at once.
+#
+# Maintainerr rule group "M1 candidates (hidden, ...)" lists every movie M1 may
+# eventually remove (list-added, never fully played, 365+ days old, no partial
+# play in 180 days, not watchlisted/labelled keep). It never acts.
+# The live rule "M1 Unrequested, never watched" only matches movies whose Plex
+# added date is before a cutoff date. Once a day this job moves that cutoff
+# forward just far enough to let in PER_DAY more candidates (exact added timestamps), oldest first,
+# never past today minus FLOOR_DAYS. Once the backlog is gone the cutoff simply
+# follows today - FLOOR_DAYS.
+#
+# Safety: Maintainerr resets a rule group's action to DELETE when an update
+# omits it, so the job always sends the group's current settings back and
+# verifies the action afterwards. It only ever moves the date forward.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: maintainerr-trickle
+  namespace: media
+data:
+  trickle.py: |
+    import datetime, json, os, sys, urllib.request
+
+    API = os.environ.get("MAINTAINERR_URL", "http://maintainerr.media.svc.cluster.local:6246").rstrip("/") + "/api"
+    PER_DAY = int(os.environ.get("PER_DAY", "10"))
+    FLOOR_DAYS = int(os.environ.get("FLOOR_DAYS", "365"))
+    LIVE = os.environ.get("LIVE_GROUP", "M1 Unrequested, never watched")
+    CAND = os.environ.get("CANDIDATES_GROUP", "M1 candidates (hidden, feeds the daily trickle)")
+    DRY_RUN = os.environ.get("DRY_RUN", "") not in ("", "0", "false")
+    PLEX_ADDED, BEFORE, DATE = [0, 0], 5, 1
+    COLLECTION_KEYS = ["arrAction", "listExclusions", "keepInMaintainerrOnly", "manualCollection",
+                       "manualCollectionName", "visibleOnHome", "visibleOnRecommended", "deleteAfterDays",
+                       "radarrSettingsId", "sonarrSettingsId", "forceSeerr", "forceOmbi",
+                       "cleanupLeftoverFolders", "tagInArr", "radarrQualityProfileId",
+                       "additionalArrSettingsIds", "sortTitle", "tautulliWatchedPercentOverride"]
+
+    def call(method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(API + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
+
+    def group_named(name):
+        for g in call("GET", "/rules"):
+            if g["name"] == name:
+                return call("GET", f"/rules/{g['id']}")
+        sys.exit(f"rule group not found: {name}")
+
+    def collection_for(group):
+        cid = group.get("collectionId")
+        for c in call("GET", "/collections"):
+            if c["id"] == cid:
+                return c
+        sys.exit(f"collection not found for {group['name']}")
+
+    live, cand = group_named(LIVE), group_named(CAND)
+    live_col, cand_col = collection_for(live), collection_for(cand)
+
+    # Current cutoff on the live rule.
+    rules = [json.loads(r["ruleJson"]) for r in live["rules"]]
+    cut_rules = [r for r in rules if r["firstVal"] == PLEX_ADDED and r["action"] == BEFORE
+                 and r.get("customVal", {}).get("ruleTypeId") == DATE]
+    if not cut_rules:
+        sys.exit("live rule has no Plex 'Date added' BEFORE <date> condition")
+    def parse(v):
+        d = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+
+    current = parse(cut_rules[0]["customVal"]["value"])
+
+    # Candidate added dates, oldest first, that the live rule doesn't cover yet.
+    dates, page = [], 1
+    while True:
+        items = call("GET", f"/collections/media/{cand_col['id']}/content/{page}?size=100")["items"]
+        if not items:
+            break
+        dates += [parse(i["mediaData"]["addedAt"])
+                  for i in items if (i.get("mediaData") or {}).get("addedAt")]
+        page += 1
+    remaining = sorted(d for d in dates if d > current)
+
+    # Maintainerr's BEFORE is "added <= cutoff" on full timestamps, so the
+    # cutoff is the exact added time of the PER_DAY-th oldest new candidate.
+    floor = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0) - datetime.timedelta(days=FLOOR_DAYS)
+    if len(remaining) > PER_DAY:
+        new = min(remaining[PER_DAY - 1], floor)
+    else:
+        new = floor
+    new = max(new, current)  # never move backwards
+    print(f"candidates={len(dates)} not-yet-released={len(remaining)} current={current} new={new} floor={floor}")
+    if new == current:
+        print("nothing to do")
+        sys.exit(0)
+
+    arr_action = live_col.get("arrAction")
+    if arr_action is None:
+        sys.exit("refusing to update: live collection has no arrAction")
+    for r in cut_rules:
+        r["customVal"]["value"] = new.strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {k: live.get(k) for k in ("id", "name", "description", "libraryId", "dataType",
+                                     "isActive", "useRules", "ruleHandlerCronSchedule")}
+    body.update({k: live_col.get(k) for k in COLLECTION_KEYS})
+    body["collection"] = {k: live_col.get(k) for k in COLLECTION_KEYS}
+    body["rules"] = rules
+    if DRY_RUN:
+        print("DRY_RUN: would set cutoff to", new.isoformat(), "keeping arrAction", arr_action)
+        sys.exit(0)
+    print("update:", call("PUT", "/rules", body))
+
+    after = collection_for(group_named(LIVE))
+    if after.get("arrAction") != arr_action:
+        sys.exit(f"arrAction changed {arr_action} -> {after.get('arrAction')}; investigate!")
+    print("cutoff set to", new.isoformat(), "arrAction unchanged:", arr_action)
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: maintainerr-trickle
+  namespace: media
+spec:
+  # 09:00 UTC (03:00 Central), before Maintainerr's daytime rule runs.
+  schedule: "0 9 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: home-server
+          securityContext:
+            runAsUser: 568
+            runAsGroup: 568
+            runAsNonRoot: true
+          containers:
+            - name: trickle
+              image: python:3.13-alpine
+              command: ["python3", "-I", "/scripts/trickle.py"]
+              env:
+                - name: PER_DAY
+                  value: "10"
+                - name: FLOOR_DAYS
+                  value: "365"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+          volumes:
+            - name: script
+              configMap:
+                name: maintainerr-trickle
