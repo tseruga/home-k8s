@@ -6,7 +6,7 @@
 # finished torrents. Enable more commands here only on purpose.
 #
 # Tags applied:
-#   CZTeam / SkTorrent  - per private/semi-private tracker (add new trackers below)
+#   CZTeam / SkTorrent / DigitalCore - per private/semi-private tracker (add new trackers below)
 #   public              - every other tracker
 #   private             - any torrent flagged private
 #   issue               - torrents whose tracker is erroring
@@ -119,6 +119,8 @@ spec:
                 tag: CZTeam
               sktorrent:
                 tag: SkTorrent
+              digitalcore:
+                tag: DigitalCore
               other:
                 tag: public
 
