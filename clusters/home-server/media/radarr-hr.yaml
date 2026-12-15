@@ -47,6 +47,14 @@ spec:
         enabled: true
         type: pvc
         existingClaim: nas-downloads-pvc
+      # Whole NAS share at /data (Downloads, Movies, TV on one mount) so
+      # imports hard-link instead of copying. /nas and /downloads stay until
+      # every library path has moved to /data.
+      data:
+        enabled: true
+        type: pvc
+        existingClaim: nas-data-pvc
+        mountPath: /data
       config:
         enabled: true
         type: pvc
