@@ -1,3 +1,14 @@
+# Seerr (the maintained successor of Overseerr), deployed in place of Overseerr.
+#
+# Kept under the old release name `overseerr` on purpose: the service name
+# (overseerr.media.svc.cluster.local), the ingress (overseerr.tseruga.com),
+# its TLS secret and the config PVC all stay the same, so Maintainerr and
+# users' bookmarks/apps keep working. On first start Seerr migrates
+# Overseerr's database and settings in place (one-way; a pre-migration backup
+# is in /app/config/backups-pre-seerr/).
+#
+# The image runs as the `node` user (1000), but Overseerr left the config owned
+# by root. microk8s-hostpath ignores fsGroup, so an init container chowns it.
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2beta1
 kind: HelmRelease
@@ -15,8 +26,62 @@ spec:
       version: 5.3.1
   interval: 1m0s
   values:
+    # Never run Overseerr and Seerr against the same SQLite DB at once.
+    controller:
+      strategy: Recreate
     image:
-      tag: 1.33.2
+      repository: ghcr.io/seerr-team/seerr
+      tag: v3.5.2
+    env:
+      TZ: America/Chicago
+      LOG_LEVEL: info
+    securityContext:
+      runAsUser: 1000
+      runAsGroup: 1000
+      allowPrivilegeEscalation: false
+    initContainers:
+      fix-config-owner:
+        image: busybox:1.37
+        command: ["sh", "-c", "chown -R 1000:1000 /app/config"]
+        securityContext:
+          runAsUser: 0
+        volumeMounts:
+          - name: config
+            mountPath: /app/config
+    probes:
+      liveness:
+        enabled: true
+        custom: true
+        spec:
+          httpGet:
+            path: /api/v1/status
+            port: 5055
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 5
+      readiness:
+        enabled: true
+        custom: true
+        spec:
+          httpGet:
+            path: /api/v1/settings/public
+            port: 5055
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 3
+      # The first start runs the Overseerr -> Seerr database migration, so
+      # allow up to 10 minutes before liveness takes over.
+      startup:
+        enabled: true
+        custom: true
+        spec:
+          httpGet:
+            path: /api/v1/status
+            port: 5055
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 60
     ingress:
       main:
         enabled: true
