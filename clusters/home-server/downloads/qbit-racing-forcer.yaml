@@ -9,10 +9,13 @@
 #
 # Torrents that were stopped on purpose (stopped/paused, e.g. by share limits
 # or by hand) are left alone. Cleanuparr still removes racing torrents at
-# ratio 5 (after 72 h) or 30 days.
+# ratio 2 (after 72 h) or 30 days.
 #
 # Reaches qBittorrent through the cluster-only auth bypass, like qbit-manage,
-# so no credentials are stored. Liveness: the loop touches /tmp/heartbeat.
+# so no credentials are stored. It keeps the session cookie qBittorrent hands
+# out: a bypassed request without one opens a new WebUI session, and
+# qBittorrent keeps only 15, evicting the idlest, so polling cookieless would
+# keep logging out browser users. Liveness: the loop touches /tmp/heartbeat.
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -21,7 +24,7 @@ metadata:
   namespace: downloads
 data:
   forcer.py: |
-    import json, os, pathlib, time, urllib.parse, urllib.request
+    import http.cookiejar, json, os, pathlib, time, urllib.parse, urllib.request
 
     QBT = os.environ.get("QBT_URL", "http://qbittorrent.downloads.svc.cluster.local:8080").rstrip("/") + "/api/v2"
     CATEGORY = os.environ.get("CATEGORY", "racing")
@@ -30,14 +33,19 @@ data:
     # Deliberately stopped/paused or broken torrents are not forced.
     SKIP_STATES = {"stoppedDL", "stoppedUP", "pausedDL", "pausedUP", "error", "missingFiles", "moving"}
 
+    # Reuse one WebUI session: qBittorrent starts a session for every bypassed
+    # request without a cookie and evicts the idlest beyond 15 (browser users).
+    # If it expires, qBittorrent sends a new cookie and the jar picks it up.
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
     def get_json(path, params):
         url = f"{QBT}{path}?{urllib.parse.urlencode(params)}"
-        with urllib.request.urlopen(url, timeout=15) as r:
+        with opener.open(url, timeout=15) as r:
             return json.loads(r.read())
 
     def post(path, data):
         req = urllib.request.Request(QBT + path, data=urllib.parse.urlencode(data).encode())
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with opener.open(req, timeout=15) as r:
             r.read()
 
     print(f"forcing category '{CATEGORY}' every {POLL}s via {QBT}", flush=True)
@@ -72,6 +80,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: qbit-racing-forcer
+      annotations:
+        # Bump when forcer.py changes so the pod restarts with the new script.
+        qbit-racing-forcer/script-revision: "2"
     spec:
       nodeSelector:
         kubernetes.io/hostname: home-server
