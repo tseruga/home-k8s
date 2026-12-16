@@ -20,8 +20,12 @@
 # space in use after Radarr/Sonarr/Maintainerr delete the library copy, until
 # the cross-seed torrent is removed too.
 #
-# Config is config.js below (a JS module); the Prowlarr API key comes from
-# the `cross-seed-env` Secret (PROWLARR_API_KEY, not committed). qBittorrent
+# Radarr and Sonarr are queried (read-only) for each item's IMDb/TMDB/TVDB
+# IDs, so searches use IDs rather than renamed titles.
+#
+# Config is config.js below (a JS module); API keys come from the
+# `cross-seed-env` Secret (PROWLARR_API_KEY, RADARR_API_KEY, SONARR_API_KEY;
+# not committed). qBittorrent
 # is reached through the cluster-only auth bypass, so no credentials are
 # stored. The NAS share is mounted at /Data, the same path qBittorrent uses
 # for /Data/Downloads, so injected save paths match.
@@ -114,8 +118,11 @@ spec:
         data:
           config.js: |
             // cross-seed v6 config. Options: https://www.cross-seed.org/docs/basics/options
-            const key = process.env.PROWLARR_API_KEY;
-            if (!key) throw new Error("PROWLARR_API_KEY is not set (Secret cross-seed-env)");
+            const env = (name) => {
+              if (!process.env[name]) throw new Error(`${name} is not set (Secret cross-seed-env)`);
+              return process.env[name];
+            };
+            const key = env("PROWLARR_API_KEY");
             // Prowlarr's per-indexer Torznab feed. 8 = CZTeam, 9 = DigitalCore.
             // Private trackers only: never add public ones here.
             const prowlarr = (id) =>
@@ -126,6 +133,11 @@ spec:
               torrentClients: ["qbittorrent:http://qbittorrent.downloads.svc.cluster.local:8080"],
               action: "inject",
               useClientTorrents: true,
+
+              // Read-only lookups of IMDb/TMDB/TVDB IDs for library files, so
+              // searches use IDs instead of (renamed) titles.
+              radarr: [`http://radarr.media.svc.cluster.local:7878/?apikey=${env("RADARR_API_KEY")}`],
+              sonarr: [`http://sonarr.media.svc.cluster.local:8989/?apikey=${env("SONARR_API_KEY")}`],
 
               // Library, searched as movie files (depth 2) and TV season
               // folders (Show/Season XX); single episodes are not searched.
