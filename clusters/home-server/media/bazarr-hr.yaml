@@ -17,7 +17,7 @@ spec:
   values:
     image:
       repository: lscr.io/linuxserver/bazarr
-      tag: v1.5.2-ls304
+      tag: v1.6.3-ls377
     service:
       main:
         type: LoadBalancer
