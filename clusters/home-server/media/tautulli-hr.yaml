@@ -16,8 +16,8 @@ spec:
   interval: 1m0s
   values:
     image:
-      repository: ghcr.io/onedr0p/tautulli
-      tag: 2.13.4@sha256:b3000c0063cc4c0c6f2436fb7174f4bcfd8d91eca05206731edccb8b643ea570
+      repository: ghcr.io/home-operations/tautulli
+      tag: 2.19.2
     ingress:
       main:
         enabled: true
@@ -32,3 +32,7 @@ spec:
         type: pvc
         accessMode: ReadWriteOnce
         size: 1Gi
+    # home-operations images default to UID 65534; /config is owned by 568
+    securityContext:
+      runAsUser: 568
+      runAsGroup: 568
