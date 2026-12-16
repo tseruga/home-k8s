@@ -1,6 +1,6 @@
 # Default-deny ingress for the downloads namespace. The qBittorrent WebUI/API is
 # reachable only from the LAN, Radarr/Sonarr in `media`, qbit-manage,
-# cleanuparr, autobrr, qbit-racing-forcer, and the node itself
+# cleanuparr, autobrr, qbit-racing-forcer, cross-seed, and the node itself
 # (kubelet probes and LoadBalancer traffic arrive from the Calico tunnel IP).
 # gluetun's own firewall additionally only admits port 8080.
 ---
@@ -39,7 +39,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [qbit-manage, cleanuparr, autobrr, qbit-racing-forcer]
+                values: [qbit-manage, cleanuparr, autobrr, qbit-racing-forcer, cross-seed]
         - ipBlock:
             cidr: 192.168.68.0/22
         - ipBlock:
@@ -91,3 +91,23 @@ spec:
       ports:
         - protocol: TCP
           port: 7474
+---
+# cross-seed API: only the node (kubelet probes). Nothing else calls it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cross-seed-probes
+  namespace: downloads
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cross-seed
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.1.239.64/32
+      ports:
+        - protocol: TCP
+          port: 2468

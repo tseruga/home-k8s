@@ -1,0 +1,183 @@
+# cross-seed: seeds existing library files on private trackers.
+#
+# It searches CZTeam and DigitalCore (through Prowlarr) for releases that
+# match files already on disk: the Movies and TV library (data-based
+# matching) and torrents already in qBittorrent. A match means identical
+# file sizes, not names, so Radarr/Sonarr renames don't matter. Matches are
+# hard linked into /Data/Downloads/cross-seed/<tracker>/ in the torrent's
+# layout and injected into qBittorrent in the category `cross-seed-link`:
+# no download, no extra space, the library files stay where they are.
+# "partial" matches (the torrent also has a small .nfo/sample etc.) download
+# only the missing bit (max 50 MiB).
+#
+# Searches are spread out for the trackers' sake: 30 s between searches, at
+# most 400 per daily run, and each item at most every 90 days. The first pass
+# over the library takes a couple of weeks. RSS (every 30 min) catches new
+# uploads matching what's on disk.
+#
+# Nothing removes `cross-seed-link` torrents (Cleanuparr only manages
+# `racing`, qbit-manage only tags). Note: a hard linked copy keeps a file's
+# space in use after Radarr/Sonarr/Maintainerr delete the library copy, until
+# the cross-seed torrent is removed too.
+#
+# Config is config.js below (a JS module); the Prowlarr API key comes from
+# the `cross-seed-env` Secret (PROWLARR_API_KEY, not committed). qBittorrent
+# is reached through the cluster-only auth bypass, so no credentials are
+# stored. The NAS share is mounted at /Data, the same path qBittorrent uses
+# for /Data/Downloads, so injected save paths match.
+# Requires infra/cross-seed-data-pv.yaml (applied by hand).
+---
+apiVersion: helm.toolkit.fluxcd.io/v2beta1
+kind: HelmRelease
+metadata:
+  name: cross-seed
+  namespace: downloads
+spec:
+  chart:
+    spec:
+      chart: app-template
+      reconcileStrategy: ChartVersion
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+      version: 3.7.3
+  interval: 5m
+  values:
+    defaultPodOptions:
+      nodeSelector:
+        kubernetes.io/hostname: home-server
+      securityContext:
+        runAsUser: 568
+        runAsGroup: 568
+        fsGroup: 568
+        fsGroupChangePolicy: OnRootMismatch
+    controllers:
+      cross-seed:
+        strategy: Recreate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/cross-seed/cross-seed
+              tag: 6.13.10
+            args: ["daemon"]
+            env:
+              TZ: America/Chicago
+              CONFIG_DIR: /config
+            envFrom:
+              - secretRef:
+                  name: cross-seed-env
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/ping
+                    port: 2468
+                  initialDelaySeconds: 30
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/ping
+                    port: 2468
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/ping
+                    port: 2468
+                  periodSeconds: 5
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+    service:
+      app:
+        controller: cross-seed
+        ports:
+          http:
+            port: 2468
+    configMaps:
+      config:
+        data:
+          config.js: |
+            // cross-seed v6 config. Options: https://www.cross-seed.org/docs/basics/options
+            const key = process.env.PROWLARR_API_KEY;
+            if (!key) throw new Error("PROWLARR_API_KEY is not set (Secret cross-seed-env)");
+            // Prowlarr's per-indexer Torznab feed. 8 = CZTeam, 9 = DigitalCore.
+            // Private trackers only: never add public ones here.
+            const prowlarr = (id) =>
+              `http://prowlarr.media.svc.cluster.local:9696/${id}/api?apikey=${key}`;
+
+            module.exports = {
+              torznab: [prowlarr(8), prowlarr(9)],
+              torrentClients: ["qbittorrent:http://qbittorrent.downloads.svc.cluster.local:8080"],
+              action: "inject",
+              useClientTorrents: true,
+
+              // Library, searched as movie files (depth 2) and TV season
+              // folders (Show/Season XX); single episodes are not searched.
+              dataDirs: ["/Data/Movies", "/Data/TV"],
+              maxDataDepth: 2,
+              includeSingleEpisodes: false,
+              includeNonVideos: false,
+
+              // Hard links on the NAS share, visible to qBittorrent.
+              linkDirs: ["/Data/Downloads/cross-seed"],
+              linkType: "hardlink",
+              flatLinking: false,
+              linkCategory: "cross-seed-link",
+              duplicateCategories: false,
+
+              matchMode: "partial",
+              skipRecheck: true,
+              autoResumeMaxDownload: 52428800,
+              fuzzySizeThreshold: 0.02,
+
+              // Go easy on the trackers.
+              delay: 30,
+              searchCadence: "1 day",
+              searchLimit: 400,
+              excludeRecentSearch: "90 days",
+              excludeOlder: "450 days",
+              rssCadence: "30 minutes",
+              snatchTimeout: "30 seconds",
+              searchTimeout: "2 minutes",
+
+              outputDir: null,
+              host: "0.0.0.0",
+              port: 2468,
+            };
+    persistence:
+      config:
+        type: persistentVolumeClaim
+        storageClass: microk8s-hostpath
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        retain: true
+        globalMounts:
+          - path: /config
+      config-file:
+        type: configMap
+        identifier: config
+        globalMounts:
+          - path: /config/config.js
+            subPath: config.js
+            readOnly: true
+      data:
+        type: persistentVolumeClaim
+        existingClaim: cross-seed-data-pvc
+        globalMounts:
+          - path: /Data

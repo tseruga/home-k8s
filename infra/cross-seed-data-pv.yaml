@@ -1,0 +1,50 @@
+# The whole NAS share (Data/Downloads, Data/Movies, Data/TV) for cross-seed in
+# the `downloads` namespace. Same directory as nas-data-pv (media), but a PV
+# binds to one PVC, so each namespace needs its own.
+#
+# cross-seed reads the library (Movies, TV) and hard links matches into
+# Data/Downloads/cross-seed, which qBittorrent sees as /Data/Downloads/cross-seed.
+# Hard links only work within one filesystem, so it needs the whole share as
+# one mount.
+# NOT managed by Flux: apply by hand with
+#   kubectl apply -f infra/cross-seed-data-pv.yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: cross-seed-data-pv
+spec:
+  capacity:
+    storage: 1000Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: manual
+  claimRef:
+    namespace: downloads
+    name: cross-seed-data-pvc
+  local:
+    path: /mnt/nas/Data
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - home-server
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cross-seed-data-pvc
+  namespace: downloads
+spec:
+  storageClassName: manual
+  volumeName: cross-seed-data-pv
+  accessModes:
+    - ReadWriteMany
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 1000Gi
