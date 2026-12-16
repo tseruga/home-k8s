@@ -78,3 +78,16 @@ Storage class is `manual` (no dynamic provisioning).
 - LoadBalancer services use manually assigned IPs in the 192.168.68.x range (Deco /22; keep .200-.255 out of DHCP)
 - All services should include liveness/readiness probes
 - Secrets live in `infra/secrets/` (not committed)
+
+## Seeding policy
+
+Set in app UIs/APIs (not in git); keep these in sync when changing them:
+
+| Torrents | Seed goal | Set in / removed by |
+|----------|-----------|---------------------|
+| Public (Radarr/Sonarr grabs) | 0 min: stop once complete | Prowlarr indexer seed time -> arrs remove after import |
+| CZTeam / DigitalCore (arr grabs) | ratio 2 after 5 days, or 15 days | Prowlarr seed time 15 d; Cleanuparr rule (categories `radarr`/`tv-sonarr`, trackers `czteam.me`/`digitalcore.club`) |
+| SkTorrent (arr grabs) | ratio 2 or 15 days | Prowlarr seed ratio/time -> arrs remove |
+| `racing` (autobrr) | ratio 3 after 5 days, or 15 days | Cleanuparr rule; autobrr actions set no qBit limits |
+| `cross-seed-link` tagged `racing.cross-seed` | same as racing | Cleanuparr rule |
+| other `cross-seed-link` | indefinite | nothing |

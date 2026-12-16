@@ -8,8 +8,8 @@
 # the queue and don't take a slot, so the arrs keep their normal slots.
 #
 # Torrents that were stopped on purpose (stopped/paused, e.g. by share limits
-# or by hand) are left alone. Cleanuparr still removes racing torrents at
-# ratio 2 (after 72 h) or 30 days.
+# or by hand) are left alone. Cleanuparr removes racing torrents at ratio 3
+# (after 5 days) or 15 days.
 #
 # Reaches qBittorrent through the cluster-only auth bypass, like qbit-manage,
 # so no credentials are stored. It keeps the session cookie qBittorrent hands

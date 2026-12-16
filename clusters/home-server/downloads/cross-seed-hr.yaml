@@ -15,8 +15,11 @@
 # over the library takes a couple of weeks. RSS (every 30 min) catches new
 # uploads matching what's on disk.
 #
-# Nothing removes `cross-seed-link` torrents (Cleanuparr only manages
-# `racing`, qbit-manage only tags). Note: a hard linked copy keeps a file's
+# Cross-seeds of imported files seed indefinitely. Each cross-seed is tagged
+# `<source category>.cross-seed` (duplicateCategories), so cross-seeds of
+# racing torrents carry `racing.cross-seed` and Cleanuparr removes them on the
+# racing timeline (ratio 3 after 5 days, or 15 days). qbit-manage only tags.
+# Note: a hard linked copy keeps a file's
 # space in use after Radarr/Sonarr/Maintainerr delete the library copy, until
 # the cross-seed torrent is removed too.
 #
@@ -151,7 +154,10 @@ spec:
               linkType: "hardlink",
               flatLinking: false,
               linkCategory: "cross-seed-link",
-              duplicateCategories: false,
+              // Tag each injected torrent "<source category>.cross-seed"
+              // (category stays cross-seed-link). Cleanuparr removes
+              // "racing.cross-seed" ones on the racing timeline.
+              duplicateCategories: true,
 
               matchMode: "partial",
               skipRecheck: true,
