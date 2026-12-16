@@ -4,8 +4,10 @@
 # Racing torrents go to their own qBittorrent category `racing`
 # (save path /Data/Downloads/racing). Radarr/Sonarr never see that category,
 # so nothing is imported to the library. Cleanuparr's seeding cleanup deletes
-# `racing` torrents (and their files) after ratio 5 or 30 days, never before
-# CZTeam's 72 h minimum.
+# `racing` torrents (and their files) at ratio 3 once they have seeded 5 days,
+# or after 15 days. The autobrr actions set no qBittorrent share limits, so
+# Cleanuparr alone decides. Cross-seeds of racing torrents (tag
+# `racing.cross-seed`) follow the same timeline.
 #
 # Filters, the CZTeam passkey and the IRC nick are set in the web UI at
 # http://192.168.68.214:7474 and stored in SQLite under /config, not in git.
