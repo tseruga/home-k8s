@@ -43,15 +43,16 @@ spec:
           - target:
               kind: Service
               name: mealie
+            # Drop the unused frontend port (3000); Mealie v3 serves on 9000.
+            # JSON6902 rather than a strategic-merge delete: Service ports merge
+            # on `port`, so a delete keyed by name emptied the whole list.
+            # The test op makes this fail loudly if the chart reorders ports.
             patch: |
-              apiVersion: v1
-              kind: Service
-              metadata:
-                name: mealie
-              spec:
-                ports:
-                  - $patch: delete
-                    name: http
+              - op: test
+                path: /spec/ports/1/name
+                value: http
+              - op: remove
+                path: /spec/ports/1
           - target:
               kind: Ingress
               name: mealie
@@ -99,7 +100,7 @@ spec:
     service:
       main:
         type: LoadBalancer
-        loadBalancerIP: 192.168.68.220
+        loadBalancerIP: 192.168.68.217
         externalTrafficPolicy: Local
     persistence:
       config:
