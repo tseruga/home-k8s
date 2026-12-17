@@ -35,7 +35,7 @@ spec:
         host: random.tseruga.com  # Update this to your domain
         tls: true
         annotations:
-          kubernetes.io/ingress.class: nginx
+          kubernetes.io/ingress.class: traefik
           cert-manager.io/cluster-issuer: "letsencrypt-prod"
       
       resources:

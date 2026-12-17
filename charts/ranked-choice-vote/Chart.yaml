@@ -2,5 +2,5 @@ apiVersion: v2
 name: ranked-choice-vote
 description: A Helm chart for Ranked Choice Voting application
 type: application
-version: 0.1.0
+version: 0.1.1
 appVersion: "1.0.0"

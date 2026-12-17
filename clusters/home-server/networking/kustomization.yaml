@@ -4,6 +4,6 @@ namespace: networking
 resources:
   - namespace.yaml
   - helmrepo.yaml
-  - ingress-nginx.yaml
+  - traefik.yaml
   - cert-manager.yaml
   - cluster-issuer.yaml

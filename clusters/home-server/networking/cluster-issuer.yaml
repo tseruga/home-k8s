@@ -11,4 +11,4 @@ spec:
     solvers:
     - http01:
         ingress:
-          class: nginx
+          class: traefik  # cert-manager 1.8 has no ingressClassName solver field
