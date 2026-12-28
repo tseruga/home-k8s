@@ -42,6 +42,7 @@ Deployed as a static site (SvelteKit adapter-static) served by nginx. No backend
 | `media` | Plex (192.168.68.210), Radarr, Sonarr, Jackett, Bazarr, Seerr (Overseerr successor; release/host still named overseerr), Mealie, Tautulli, Maintainerr (192.168.68.213:6246, rule-based library cleanup; maintainerr-trickle CronJob feeds M1 ~10 movies/day), radarr-watchlist-4k CronJob (Plex watchlist movies -> 4K profile), ErsatzTV (192.168.68.223), plex-meta-manager, plex-movie-randomizer |
 | `home` | Home Assistant (hostNetwork, 192.168.68.200:8123), Zigbee2MQTT (192.168.68.226), Z-Wave JS UI (192.168.68.227), Mosquitto, Matter Server (hostNetwork, localhost:5580) |
 | `downloads` | qBittorrent (192.168.68.220:8080) behind a gluetun sidecar → AirVPN WireGuard (forwarded port), qbit-manage (tag-only, tags torrents by tracker), Cleanuparr (192.168.68.224:11011, removes/blocklists stuck downloads), autobrr (192.168.68.214:7474, CZTeam/DigitalCore freeleech racing into qBit category `racing`), qbit-racing-forcer (force-starts `racing` torrents so they skip the queue), cross-seed (hard links library files matching CZTeam/DigitalCore releases into `/Data/Downloads/cross-seed`, qBit category `cross-seed-link`) |
+| `photos` | Immich (192.168.68.218:2283, photos.tseruga.com; phone photo/video backup; library on NAS at `/mnt/nas/Data/Immich`, its own Postgres + Valkey pods) |
 | `networking` | ingress-nginx, cert-manager (Let's Encrypt), CNPG |
 | `assetto` | Assetto Server Manager |
 | `factorio` | Factorio server |
@@ -54,6 +55,7 @@ Static PVs in `infra/` mount NAS paths from the host node:
 - Movies: `/mnt/nas/Data/Movies` (1000Gi)
 - TV: `/mnt/nas/Data/TV Shows`
 - Downloads: `/mnt/nas/Downloads`
+- Immich library: `/mnt/nas/Data/Immich` (`infra/nas-immich-pv.yaml`, applied by hand)
 
 Storage class is `manual` (no dynamic provisioning).
 
