@@ -73,3 +73,28 @@ spec:
           port: 6379
         - protocol: TCP
           port: 5432
+---
+# cert-manager's HTTP-01 solver pods (temporary, created while a certificate is
+# issued or renewed). Let's Encrypt reaches them through ingress-nginx.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-acme-http-solver
+  namespace: photos
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: networking
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8089
