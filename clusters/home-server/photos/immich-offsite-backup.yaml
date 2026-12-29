@@ -1,0 +1,247 @@
+# Offsite copy of Immich to S3 (bucket and keys in the `immich-s3` Secret,
+# infra/secrets/immich-s3.yaml, not committed).
+#
+#   (Schedules are in the node's local time, America/Chicago; k8s 1.24
+#   ignores spec.timeZone.)
+#
+#   immich-offsite-backup   nightly 03:30. Originals (library/), profile
+#                           pictures, and anything stuck in upload/ go to
+#                           Glacier Deep Archive.
+#   immich-offsite-db       Sundays 03:45. The newest DB dump (Immich writes one
+#                           daily at 02:00 into backups/) goes to db/ in S3 Standard.
+#   immich-offsite-check    1st of the month 05:00. Compares MD5s of library/
+#                           against S3 and only reports; the Job fails if anything differs.
+#
+# Cost rules this follows:
+#   - `rclone copy`, never sync: nothing in S3 is ever deleted or overwritten
+#     by these jobs (the IAM user has no DeleteObject either). Deep Archive bills
+#     every object for at least 180 days, and deletions on the NAS never reach S3.
+#   - --size-only: compares sizes from the bucket listing (about 1 request per
+#     1,000 objects) instead of reading each object's metadata (1 request per
+#     object). It also never overwrites a good S3 copy with a silently corrupted
+#     local file of the same size.
+#   - thumbs/ and encoded-video/ are not copied: Immich regenerates them.
+#   - DB dumps rotate, so they go to Standard (no minimum storage duration),
+#     not Deep Archive. A bucket lifecycle rule expires db/ after 30 days.
+#
+# Don't change Immich's storage template once this runs: moved files would be
+# uploaded again under the new paths and the old copies would stay in S3.
+#
+# Restore: a Deep Archive restore (bulk: 12-48 h) comes before any download, e.g.
+#   rclone backend restore s3:$BUCKET/library -o priority=Bulk -o lifetime=7
+# and then `rclone copy` back once the objects are restored.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: immich-offsite-backup
+  namespace: photos
+spec:
+  schedule: "30 3 * * *"
+  # The first run uploads the whole library and can take many hours.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: immich-offsite-backup
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: home-server
+          # Library files are world-readable; nobody needs write access.
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            runAsNonRoot: true
+          containers:
+            - name: rclone
+              image: docker.io/rclone/rclone:1.76.1
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  common="--size-only --fast-list --s3-no-check-bucket \
+                    --s3-storage-class DEEP_ARCHIVE --s3-chunk-size 16M \
+                    --exclude .immich --stats 5m --stats-one-line --log-level INFO"
+                  rclone copy /data/library "s3:$BUCKET/library" $common
+                  rclone copy /data/profile "s3:$BUCKET/profile" $common
+                  # Uploads normally move to library/ within minutes; only copy
+                  # files that have been stuck here for a day.
+                  rclone copy /data/upload "s3:$BUCKET/upload" $common --min-age 24h
+              envFrom:
+                - secretRef:
+                    name: immich-s3
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: RCLONE_CONFIG
+                  value: /tmp/rclone.conf
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: library
+                  mountPath: /data
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: library
+              persistentVolumeClaim:
+                claimName: immich-library-pvc
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: immich-offsite-db
+  namespace: photos
+spec:
+  schedule: "45 3 * * 0"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: immich-offsite-db
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: home-server
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            runAsNonRoot: true
+          containers:
+            - name: rclone
+              image: docker.io/rclone/rclone:1.76.1
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  # Only today's 02:00 dump; failed dumps end in .tmp and don't match.
+                  rclone copy /data/backups "s3:$BUCKET/db" \
+                    --include "*immich-db-backup-*.sql.gz" --max-age 24h \
+                    --size-only --s3-no-check-bucket --s3-storage-class STANDARD \
+                    --log-level INFO
+              envFrom:
+                - secretRef:
+                    name: immich-s3
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: RCLONE_CONFIG
+                  value: /tmp/rclone.conf
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: library
+                  mountPath: /data
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: library
+              persistentVolumeClaim:
+                claimName: immich-library-pvc
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: immich-offsite-check
+  namespace: photos
+spec:
+  schedule: "0 5 1 * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: immich-offsite-check
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: home-server
+          securityContext:
+            runAsUser: 65534
+            runAsGroup: 65534
+            runAsNonRoot: true
+          containers:
+            - name: rclone
+              image: docker.io/rclone/rclone:1.76.1
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  # Hashes every local file (reads the whole library once) and
+                  # compares with the MD5s S3 already has; downloads nothing.
+                  # Skips files from the last 2 days, which the nightly job may
+                  # not have copied yet. A mismatch means the NAS copy changed or
+                  # rotted: S3 still has the original, so investigate, don't re-sync.
+                  rclone check /data/library "s3:$BUCKET/library" \
+                    --one-way --fast-list --s3-no-check-bucket \
+                    --exclude .immich --min-age 2d --log-level NOTICE
+              envFrom:
+                - secretRef:
+                    name: immich-s3
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: RCLONE_CONFIG
+                  value: /tmp/rclone.conf
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: library
+                  mountPath: /data
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: library
+              persistentVolumeClaim:
+                claimName: immich-library-pvc
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
