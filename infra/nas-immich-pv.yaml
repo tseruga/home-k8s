@@ -1,0 +1,46 @@
+# Immich's library on the NAS: originals, thumbnails, transcodes, and Immich's
+# nightly database dumps (backups/). Mounted at /data in the Immich server.
+# Create the directory on the NAS first:
+#   ssh tyler@192.168.68.200 'mkdir -p "/mnt/nas/Data/Immich"'
+# NOT managed by Flux: apply by hand, before the photos HelmRelease starts:
+#   kubectl apply -f infra/nas-immich-pv.yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nas-immich-pv
+spec:
+  capacity:
+    storage: 1000Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: manual
+  claimRef:
+    namespace: photos
+    name: immich-library-pvc
+  local:
+    path: /mnt/nas/Data/Immich
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - home-server
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: immich-library-pvc
+  namespace: photos
+spec:
+  storageClassName: manual
+  volumeName: nas-immich-pv
+  accessModes:
+    - ReadWriteOnce
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 1000Gi

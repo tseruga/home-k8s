@@ -1,0 +1,75 @@
+# Default-deny ingress for the photos namespace. The Immich server is reachable
+# from the LAN (LoadBalancer, client IP kept by externalTrafficPolicy: Local),
+# ingress-nginx (photos.tseruga.com), and the node (kubelet probes and
+# LoadBalancer traffic from the Calico tunnel IP). ML, Valkey and Postgres
+# only take traffic from the server (and the node, for probes).
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: photos
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-immich-server
+  namespace: photos
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: immich
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: networking
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+        - ipBlock:
+            cidr: 192.168.68.0/22
+        - ipBlock:
+            cidr: 10.1.239.64/32
+      ports:
+        - protocol: TCP
+          port: 2283
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-immich-backends-from-server
+  namespace: photos
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [immich]
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [ml, valkey, postgres]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: immich
+              app.kubernetes.io/component: server
+        - ipBlock:
+            cidr: 10.1.239.64/32
+      ports:
+        - protocol: TCP
+          port: 3003
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 5432
