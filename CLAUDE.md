@@ -43,6 +43,7 @@ Deployed as a static site (SvelteKit adapter-static) served by nginx. No backend
 | `home` | Home Assistant (hostNetwork, 192.168.68.200:8123), Zigbee2MQTT (192.168.68.226), Z-Wave JS UI (192.168.68.227), Mosquitto, Matter Server (hostNetwork, localhost:5580) |
 | `downloads` | qBittorrent (192.168.68.220:8080) behind a gluetun sidecar → AirVPN WireGuard (forwarded port), qbit-manage (tag-only, tags torrents by tracker), Cleanuparr (192.168.68.224:11011, removes/blocklists stuck downloads), autobrr (192.168.68.214:7474, CZTeam/DigitalCore freeleech racing into qBit category `racing`), qbit-racing-forcer (force-starts `racing` torrents so they skip the queue), cross-seed (hard links library files matching CZTeam/DigitalCore releases into `/Data/Downloads/cross-seed`, qBit category `cross-seed-link`) |
 | `photos` | Immich (192.168.68.218:2283, photos.tseruga.com; phone photo/video backup; library on NAS at `/mnt/nas/Data/Immich`, its own Postgres + Valkey pods; immich-offsite-* CronJobs copy originals nightly to S3 Glacier Deep Archive and the DB dump weekly to S3 Standard, bucket/keys in `immich-s3` Secret) |
+| `tailscale` | Tailscale subnet router (plain container, not the operator: k8s 1.24), node `home-k8s` advertising 192.168.68.0/22 so tailnet devices reach the LAN (e.g. HA at 192.168.68.200:8123) remotely; auth key in `tailscale-auth` Secret, node state in `tailscale-state` |
 | `networking` | ingress-nginx, cert-manager (Let's Encrypt), CNPG |
 | `assetto` | Assetto Server Manager |
 | `factorio` | Factorio server |
